@@ -263,7 +263,7 @@
     }
     host.innerHTML = ['vacation', 'personal', 'sick', 'dental'].map(balanceFor).filter(Boolean).map(function (b) {
       var low = b.pct < 35;
-      var badge = b.pending ? '<span class="df-pill info">รอ ' + b.pending + '</span>' : low ? '<span class="df-pill warn">' + (b.left === 0 ? 'หมดแล้ว' : 'ใกล้หมด') + '</span>' : '';
+      var badge = low ? '<span class="df-pill warn">' + (b.left === 0 ? 'หมดแล้ว' : 'ใกล้หมด') + '</span>' : b.pending ? '<span class="df-pill info">รอ ' + b.pending + '</span>' : '';
       return '<div class="df-bal-card"><div class="df-bal-card-head">' + tile(TYPE_ICON[b.type], 34) + '<b>' + esc(plainType(b.type)) + '</b>' + badge + '</div>' +
         '<div class="df-bal-card-num"><b>' + num(b.left) + '</b> <span>/ ' + num(b.quota) + ' วัน</span></div>' +
         '<div class="df-bar"><div class="df-bar-fill' + (low ? ' warn' : '') + '" style="width:' + b.pct + '%"></div></div>' +

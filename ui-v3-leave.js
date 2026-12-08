@@ -856,7 +856,7 @@
     mode: function (mde) { setLeaveMode(mde); rerenderNew(); },
     month: function (o) { changeLeaveCalendarMonth(o); rerenderNew(); },
     pickDate: function (ds) { selectLeaveCalendarDate(ds); rerenderNew(); },
-    pickMember: function (v) { var s = $('for-member-select'); if (!s) return; s.value = v; onLeaveChange(); rerenderNew(); },
+    pickMember: function (v) { var s = $('for-member-select'); if (!s) return; s.value = v; if (typeof refreshLeaveTypeOptions === 'function') refreshLeaveTypeOptions(); onLeaveChange(); rerenderNew(); },
     mirror: function (id, v) { var el = $(id); if (el) el.value = v; },
     quick: function (q) {
       var el = $('leave-reason'); if (!el) return;

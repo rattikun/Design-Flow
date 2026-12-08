@@ -651,8 +651,6 @@ function editLeave(id) {
 const MGMT_ONLY_TYPES = ['funeral', 'maternity', 'training', 'sterilize', 'ordain', 'other', 'accumulated'];
 function setupLeaveFormForRole() {
   const isMgr = cu.role === 'lead' || cu.role === 'pm';
-  const qs = getQs();
-  const hasAccumulated = isMgr || (qs[cu.email]?.accumulated != null && qs[cu.email].accumulated > 0);
   document.getElementById('add-for-member-section').style.display = isMgr ? 'block' : 'none';
   if (isMgr) {
     const sel = document.getElementById('for-member-select');
@@ -663,8 +661,16 @@ function setupLeaveFormForRole() {
     // บัญชีที่ถูกระงับแล้ว ไม่ต้องให้เลือกยื่นลาแทน
     members = members.filter(u => u.active !== false);
     sel.innerHTML = '<option value="">— ยื่นให้ตัวเอง —</option>' + members.map(u => '<option value="' + u.email + '">' + uName(u.email, u.name) + '</option>').join('');
-    sel.onchange = () => onLeaveChange();
+    sel.onchange = () => { refreshLeaveTypeOptions(); onLeaveChange(); };
   }
+  refreshLeaveTypeOptions();
+}
+
+// เปิด/ปิดประเภทลาตามสิทธิ์ + ยอดคงเหลือของ "คนที่จะลาจริง" — เรียกใหม่ทุกครั้งที่เปลี่ยนสมาชิกที่ยื่นแทน
+function refreshLeaveTypeOptions() {
+  const isMgr = cu.role === 'lead' || cu.role === 'pm';
+  const qs = getQs();
+  const hasAccumulated = isMgr || (qs[cu.email]?.accumulated != null && qs[cu.email].accumulated > 0);
   const typeSel = document.getElementById('leave-type');
   // นับยอดของคนที่จะลาจริง (แก้ไข = เจ้าของใบ · ยื่นแทน = สมาชิกที่เลือก) และไม่นับใบที่กำลังแก้ไขซ้ำ
   const _editRec = _editingLeaveId !== null ? getLeaves().find(r => sameRecordId(r.id, _editingLeaveId)) : null;
