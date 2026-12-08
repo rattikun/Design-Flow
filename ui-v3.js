@@ -60,10 +60,10 @@
     var def = LQ[type], qs = getQs(), cq = (qs[cu.email] && qs[cu.email][type] != null) ? qs[cu.email][type] : null;
     var quota = cq !== null ? cq : def.q;
     if (quota === null || quota === undefined) return null;
-    var mine = getLeaves().filter(function (r) { return r.email === cu.email && r.type === type; });
-    var used = mine.filter(function (r) { return r.status === 'approved'; }).reduce(function (s, r) { return s + effectiveLeaveDays(r); }, 0);
-    var pending = mine.filter(function (r) { return String(r.status).indexOf('pending') === 0; }).length;
-    var left = Math.max(0, quota - used);
+    // ใบรออนุมัติหักจากยอดคงเหลือทันที (leaveUsage ใน team-manager.js — ไม่นับใบที่ถูกปฏิเสธ)
+    var lu = leaveUsage(cu.email, type);
+    var used = lu.approved, pending = lu.pendingCount;
+    var left = Math.max(0, quota - used - lu.pending);
     return { type: type, quota: quota, used: used, left: left, pending: pending, pct: quota > 0 ? Math.round(left / quota * 100) : 0 };
   }
   function tile(icon, size) {

@@ -212,6 +212,14 @@ html[data-theme="dark"] .df-leave-rules b { color: var(--ds-accent-ink); }
 .df-leave-bar { height: 8px; border-radius: 4px; background: var(--ds-line2); overflow: hidden; }
 .df-leave-bar i { display: block; height: 100%; border-radius: 4px; background: var(--ds-accent); }
 .df-leave-bal.low .df-leave-bar i { background: var(--df-leave-warn-mid); }
+/* ส่วนที่ "จองไว้" = ใบลาที่ยื่นแล้วแต่รออนุมัติ (หักจากยอดคงเหลือแล้ว) */
+.df-leave-bar { display: flex; }
+.df-leave-bar i { flex: none; }
+.df-leave-bar i.res { border-radius: 0 4px 4px 0; background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--ds-accent) 55%, transparent) 0 3px, color-mix(in srgb, var(--ds-accent) 22%, transparent) 3px 6px); }
+.df-leave-bar i:has(+ i.res) { border-radius: 4px 0 0 4px; }
+.df-leave-bar i[style*="width:0%"] + i.res { border-radius: 4px; }
+.df-leave-bal.low .df-leave-bar i.res { background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--df-leave-warn-mid) 70%, transparent) 0 3px, color-mix(in srgb, var(--df-leave-warn-mid) 28%, transparent) 3px 6px); }
+.df-leave-res-txt { color: var(--ds-text2, inherit); font-weight: 600; }
 .df-leave-bal-foot { font-size: 13px; color: var(--ds-muted); }
 .df-leave-hist { flex: 2 1 520px; gap: 6px !important; }
 .df-leave-hist-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding-bottom: 8px; }

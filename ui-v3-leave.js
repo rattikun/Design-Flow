@@ -93,15 +93,25 @@
     var qs = getQs(), cq = (qs[email] && qs[email][type] != null) ? qs[email][type] : null;
     return cq !== null ? cq : def.q;
   }
-  function balOf(email, type) {
+  /* ใบรออนุมัติ "จองวัน" ไว้ทันทีที่ยื่น: left = quota − อนุมัติแล้ว − รออนุมัติ (ไม่นับใบที่ถูกปฏิเสธ)
+     excludeId = ใบที่กำลังแก้ไข/พิจารณา ไม่นับซ้ำ */
+  function balOf(email, type, excludeId) {
     var q = quotaOf(email, type);
-    var mine = getLeaves().filter(function (r) { return r.email === email && r.type === type; });
-    var appr = mine.filter(function (r) { return r.status === 'approved'; });
-    var used = appr.reduce(function (s, r) { return s + effectiveLeaveDays(r); }, 0);
-    var pending = mine.filter(isPending).length;
-    if (q === null || q === undefined) return { type: type, quota: null, used: used, count: appr.length, pending: pending };
-    var left = Math.max(0, q - used);
-    return { type: type, quota: q, used: used, left: left, pending: pending, pct: q > 0 ? Math.round(left / q * 100) : 0 };
+    var u = leaveUsage(email, type, excludeId);
+    var used = u.approved, reserved = u.pending, pending = u.pendingCount;
+    if (q === null || q === undefined) return { type: type, quota: null, used: used, reserved: reserved, count: u.approvedCount, pending: pending };
+    var raw = q - used - reserved, left = Math.max(0, raw);
+    var resShown = Math.max(0, Math.min(reserved, q - used)); // ส่วนที่จองไว้ที่ยังอยู่ในโควต้า (สำหรับแถบลายทาง)
+    return { type: type, quota: q, used: used, reserved: reserved, left: left, raw: raw, pending: pending,
+      pct: q > 0 ? Math.round(left / q * 100) : 0, resPct: q > 0 ? Math.round(resShown / q * 100) : 0 };
+  }
+  /* ช่อง "คงเหลือ" ของใบที่ยังรออนุมัติ: ก่อน → หลังอนุมัติ (ใบอื่นแสดงยอดปกติ) */
+  function balTextFor(r) {
+    if (!isPending(r)) { var b0 = balOf(r.email, r.type); return { txt: b0.quota !== null ? num(b0.left) + ' / ' + num(b0.quota) + ' วัน' : (b0.count ? b0.count + ' ครั้ง' : '—'), over: false }; }
+    var b = balOf(r.email, r.type, r.id);
+    if (b.quota === null) return { txt: b.count ? b.count + ' ครั้ง' : '—', over: false };
+    var after = b.raw - effectiveLeaveDays(r);
+    return { txt: num(Math.max(0, b.raw)) + ' → ' + num(after) + ' / ' + num(b.quota) + ' วัน', over: after < 0 };
   }
 
   var ICON = {
@@ -147,7 +157,7 @@
     function card(t) {
       var opt = legacyOpt(t); if (!opt || !LQ[t]) return '';
       var hidden = opt.hidden, disabled = opt.disabled || hidden;
-      var b = balOf(tEmail, t), sub, subCls = '';
+      var b = balOf(tEmail, t, editing ? editingId() : null), sub, subCls = '';
       if (hidden) sub = t === 'accumulated' ? 'ยังไม่มีวันลาสะสม' : 'เฉพาะหัวหน้า/PM';
       else if (b.quota !== null) {
         if (b.left <= 0) { sub = 'ใช้ครบแล้ว'; }
@@ -222,12 +232,12 @@
 
     /* ---- summary */
     var days = start ? (isHalf ? 0.5 : countWorkingDays(start, end)) : 0;
-    var b = type ? balOf(tEmail, type) : null;
+    var b = type ? balOf(tEmail, type, editing ? editingId() : null) : null;
     var spanLabel = isHalf ? (period === 'morning' ? 'ครึ่งวันเช้า' : 'ครึ่งวันบ่าย') : 'เต็มวัน';
     var dateText = !start ? 'ยังไม่ได้เลือกวัน' : (isHalf || start === end) ? thFull(start) : rangeYear(start, end);
     var afterTxt = '';
     if (b && b.quota !== null && start) {
-      var after = b.left - days;
+      var after = b.raw - days;
       afterTxt = ' · คงเหลือหลังลา <strong' + (after < 0 ? ' class="df-leave-neg"' : '') + '>' + num(after) + ' / ' + num(b.quota) + ' วัน</strong>';
     }
     var checks = [];
@@ -246,6 +256,11 @@
         var mates = getLeaves().filter(function (r) { return r.status !== 'rejected' && r.email !== tEmail && vis.has(r.email) && r.start <= e2 && r.end >= start; })
           .map(nickOf).filter(function (v, k, a) { return a.indexOf(v) === k; });
         checks.push(mates.length ? ['hol', 'ช่วงเดียวกันมี ' + mates.join(', ') + ' ลาด้วย'] : ['team', 'วันที่เลือกไม่มีเพื่อนในทีมลาซ้อน']);
+      }
+      if (b && b.quota !== null && days > b.raw) {
+        checks.push(cu.role === 'pm'
+          ? ['warn', 'เกินยอดคงเหลือ ' + num(days - Math.max(0, b.raw)) + ' วัน (นับใบที่รออนุมัติแล้ว) · PM บันทึกได้เป็นกรณีพิเศษ']
+          : ['warn', 'เกินยอดคงเหลือ — เหลือ ' + num(Math.max(0, b.raw)) + ' วัน (นับใบที่รออนุมัติแล้ว) ยื่น ' + num(days) + ' วันไม่ได้']);
       }
       if (needDoc) checks.push(['warn', type === 'dental' ? 'ลาทำฟันต้องแนบใบเสร็จ/ใบรับรองแพทย์ (แนบภายหลังได้)' : 'ต้องแนบใบรับรองแพทย์ก่อนส่ง']);
     }
@@ -336,8 +351,7 @@
   }
 
   function reviewCard(r, kind, from) {
-    var u = userOf(r.email), b = balOf(r.email, r.type);
-    var balTxt = b.quota !== null ? num(b.left) + ' / ' + num(b.quota) + ' วัน' : (b.count ? b.count + ' ครั้ง' : '—');
+    var u = userOf(r.email), bt = balTextFor(r);
     var ov = overlapText(r);
     var flow = kind === 'lead' ? 'อนุมัติแล้วจะส่งต่อให้ PM พิจารณาขั้นสุดท้าย' : (r.isLeadLeave ? 'ใบลาของหัวหน้าทีม · ส่งตรงถึง PM' : 'หัวหน้าทีมอนุมัติแล้ว');
     var notes = [];
@@ -354,7 +368,7 @@
       '<div class="df-leave-rwho">' + avatarOf(r.email, r.name, 48) + '<div class="df-leave-rname"><b>' + esc(nickOf(r)) + (u ? ' · ' + esc(roleText(u)) + (u.dept ? ' ' + esc(u.dept) : '') : '') + '</b>' +
       '<span>ยื่นเมื่อ ' + esc(r.submittedAt ? D.thDate(String(r.submittedAt).slice(0, 10), { year: true }) : '—') + ' · ' + esc(r.refNo || '') + '</span></div>' + D.typeChip(r.type) + '</div>' +
       '<div class="df-leave-facts g3"><div><span>วันที่</span><b>' + esc(rangeYear(r.start, r.end)) + '</b></div><div><span>จำนวน</span><b>' + esc(r.isHalf ? periodLabel(r) : dayLabel(r)) + '</b></div>' +
-      '<div><span>' + esc(balLabel(r.type)) + '</span><b>' + esc(balTxt) + '</b></div></div>' +
+      '<div><span>' + esc(balLabel(r.type)) + (isPending(r) ? ' (ก่อน → หลังอนุมัติ)' : '') + '</span><b' + (bt.over ? ' class="df-leave-neg"' : '') + '>' + esc(bt.txt) + '</b></div></div>' +
       '<div class="df-leave-reason"><span>เหตุผล:</span> ' + esc(r.reason || '—') + (docLink(r) ? ' ' + docLink(r) : '') + '</div>' +
       notes.map(function (n) { return '<div class="df-leave-flag ' + n[0] + '"><i aria-hidden="true"></i>' + esc(n[1]) + '</div>'; }).join('') +
       '<div class="df-leave-flag ' + ov[0] + '"><i aria-hidden="true"></i>' + esc(ov[1]) + ' · ' + esc(flow) + '</div>' +
@@ -424,10 +438,12 @@
       else if (low) { tag = 'ใกล้หมด'; tcls = 'warn'; }
       else if (b.pending) { tag = 'รอ ' + b.pending; tcls = 'info'; }
       else if (LQ[b.type].n) { tag = LQ[b.type].n === 'ส่งบิล' ? 'ต้องแนบบิล' : LQ[b.type].n; }
+      var resTip = b.reserved ? 'จองไว้ ' + num(b.reserved) + ' วัน (รออนุมัติ)' : '';
       return '<div class="df-leave-bal' + (low ? ' low' : '') + '"><div class="df-leave-bal-top"><span>' + D.tile(D.TYPE_ICON[b.type], 36) + esc(D.plainType(b.type)) + '</span>' +
         (tag ? '<em class="' + tcls + '">' + esc(tag) + '</em>' : '') + '</div>' +
         '<div class="df-leave-bal-num"><b>' + num(b.left) + '</b> <span>/ ' + num(b.quota) + ' วัน</span></div>' +
-        '<div class="df-leave-bar"><i style="width:' + b.pct + '%"></i></div><span class="df-leave-bal-foot">ใช้ไป ' + num(b.used) + ' วัน' + (b.pending && tag !== 'รอ ' + b.pending ? ' · รออนุมัติ ' + b.pending : '') + '</span></div>';
+        '<div class="df-leave-bar" role="img" aria-label="' + esc('คงเหลือ ' + num(b.left) + ' จาก ' + num(b.quota) + ' วัน' + (resTip ? ' · ' + resTip : '')) + '"><i style="width:' + b.pct + '%"></i>' + (b.resPct ? '<i class="res" style="width:' + b.resPct + '%"></i>' : '') + '</div>' +
+        '<span class="df-leave-bal-foot">ใช้ไป ' + num(b.used) + ' วัน' + (resTip ? ' · <span class="df-leave-res-txt">' + esc(resTip) + '</span>' : '') + '</span></div>';
     }).join('');
 
     var mine = getLeaves().filter(function (r) { return r.email === cu.email; });
@@ -461,7 +477,7 @@
     var hiddenForMember = ['training', 'sterilize', 'ordain', 'other', 'maternity', 'funeral'];
     var others = Object.keys(LQ).filter(function (t) { return (isMgr() || hiddenForMember.indexOf(t) < 0) && ['vacation', 'personal', 'sick', 'dental'].indexOf(t) < 0; }).map(function (t) {
       var b = balOf(cu.email, t), txt;
-      if (b.quota !== null) txt = b.left <= 0 ? 'ใช้แล้ว ' + num(b.used) + '/' + num(b.quota) : num(b.left) + ' วัน';
+      if (b.quota !== null) txt = b.left <= 0 ? 'ใช้แล้ว ' + num(b.used + b.reserved) + '/' + num(b.quota) : num(b.left) + ' วัน';
       else txt = b.count ? b.count + ' ครั้ง' : '—';
       return '<div class="df-leave-orow"><span>' + esc(D.plainType(t)) + (LQ[t].n ? ' <small>' + esc(LQ[t].n) + '</small>' : '') + (b.pending ? ' <em class="df-chip pending">รอ ' + b.pending + '</em>' : '') + '</span><b>' + esc(txt) + '</b></div>';
     }).join('');
@@ -495,7 +511,7 @@
         var appr = ls.filter(function (r) { return r.email === u.email && r.type === type && r.status === 'approved'; });
         var used = appr.reduce(function (s, r) { return s + effectiveLeaveDays(r); }, 0);
         if (def.q === null && cq === null) cols[type] = { display: appr.length || 0, isCount: true };
-        else { var effQ = cq !== null ? cq : def.q; cols[type] = { rem: Math.max(0, effQ - used), effQ: effQ, used: used }; }
+        else { var effQ = cq !== null ? cq : def.q, pend = leaveUsage(u.email, type, null, ls).pending; cols[type] = { rem: Math.max(0, effQ - used - pend), effQ: effQ, used: used }; }
       });
       return { u: u, cols: cols };
     });
@@ -732,10 +748,9 @@
     S.detailSeen = true;
     var u = userOf(r.email), owner = r.email === cu.email, pend = isPending(r);
     var leadOfMember = cu.role === 'lead' && getMyTeamMembers().some(function (x) { return x.email === r.email; });
-    var b = balOf(r.email, r.type);
-    var balTxt = b.quota !== null ? num(b.left) + ' / ' + num(b.quota) + ' วัน' : (b.count ? b.count + ' ครั้ง' : '—');
+    var balTxt = balTextFor(r).txt;
     var facts = [['วันที่ลา', r.start === r.end ? thShortDow(r.start) : rangeYear(r.start, r.end)], ['จำนวน', r.isHalf ? '0.5 วัน' : dayLabel(r)], ['ช่วงเวลา', periodLabel(r)],
-      [balLabel(r.type), balTxt]];
+      [balLabel(r.type) + (pend ? ' (ก่อน → หลังอนุมัติ)' : ''), balTxt]];
     var loc = u ? (u.locationType === 'province' ? 'ต่างจังหวัด' : 'กรุงเทพ') : '';
 
     /* header actions (same permissions as legacy rows) */
