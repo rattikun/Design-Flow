@@ -663,11 +663,12 @@ function setupLeaveFormForRole() {
     sel.innerHTML = '<option value="">— ยื่นให้ตัวเอง —</option>' + members.map(u => '<option value="' + u.email + '">' + uName(u.email, u.name) + '</option>').join('');
     sel.onchange = () => { refreshLeaveTypeOptions(); onLeaveChange(); };
   }
-  refreshLeaveTypeOptions();
+  refreshLeaveTypeOptions(true);
 }
 
 // เปิด/ปิดประเภทลาตามสิทธิ์ + ยอดคงเหลือของ "คนที่จะลาจริง" — เรียกใหม่ทุกครั้งที่เปลี่ยนสมาชิกที่ยื่นแทน
-function refreshLeaveTypeOptions() {
+// forceValid = ถ้าประเภทที่เลือกอยู่ถูกปิด ให้เปลี่ยนเป็นลาป่วย (เฉพาะตอนเปิดฟอร์ม — ตอนเปลี่ยนวัน/สมาชิกไม่สลับประเภทเอง)
+function refreshLeaveTypeOptions(forceValid) {
   const isMgr = cu.role === 'lead' || cu.role === 'pm';
   const qs = getQs();
   const hasAccumulated = isMgr || (qs[cu.email]?.accumulated != null && qs[cu.email].accumulated > 0);
@@ -676,6 +677,7 @@ function refreshLeaveTypeOptions() {
   const _editRec = _editingLeaveId !== null ? getLeaves().find(r => sameRecordId(r.id, _editingLeaveId)) : null;
   const targetEmail = _editRec ? _editRec.email : (document.getElementById('for-member-select')?.value || cu.email);
   const quotaExempt = cu.role === 'pm'; // PM บันทึกเกินโควต้าได้ (กรณีพิเศษ)
+  const optYear = leaveYearOf(document.getElementById('leave-start')?.value); // ปีของวันลาที่เลือก
   Array.from(typeSel.options).forEach(opt => {
     const t = opt.value;
     let restricted;
@@ -684,7 +686,7 @@ function refreshLeaveTypeOptions() {
 
     if (!restricted && !quotaExempt && LQ[t]?.q != null) {
       // หักทั้งใบที่อนุมัติแล้วและใบที่รออนุมัติ
-      const rem = leaveRemaining(targetEmail, t, _editingLeaveId);
+      const rem = leaveRemaining(targetEmail, t, _editingLeaveId, optYear);
       if (rem !== null && rem <= 0) {
         opt.disabled = true;
         opt.style.color = 'var(--text3)';
@@ -698,7 +700,7 @@ function refreshLeaveTypeOptions() {
     opt.style.color = '';
     if (opt.dataset.origText) { opt.text = opt.dataset.origText; delete opt.dataset.origText; }
   });
-  if (typeSel.options[typeSel.selectedIndex]?.disabled) typeSel.value = 'sick';
+  if (forceValid && typeSel.options[typeSel.selectedIndex]?.disabled) typeSel.value = 'sick';
 }
 
 // Sync split display (DD / MM / YYYY fields) from native YYYY-MM-DD value
@@ -1191,11 +1193,15 @@ function effectiveLeaveDays(leave) {
 
 // ยอดที่ใช้ไปของโควต้าลา: อนุมัติแล้ว + รออนุมัติ (pending_*) — ใบรออนุมัติ "จองวัน" ไว้ทันทีที่ยื่น
 // ใบที่ถูกปฏิเสธ (rejected) ไม่นับ · ใบที่ยกเลิกถูกลบออกจากรายการอยู่แล้ว · excludeId = ใบที่กำลังแก้ไข/พิจารณา (ไม่นับซ้ำ)
-function leaveUsage(email, type, excludeId, list) {
+// โควต้าเป็นของแต่ละปี: นับเฉพาะใบที่วันเริ่มลาอยู่ในปี year (ไม่ระบุ = ปีปัจจุบัน)
+function leaveYearOf(dateStr) { return String(dateStr || '').slice(0, 4) || String(new Date().getFullYear()); }
+function leaveUsage(email, type, excludeId, list, year) {
   const ls = list || getLeaves();
+  const yr = String(year || new Date().getFullYear());
   let approved = 0, pending = 0, pendingCount = 0, approvedCount = 0;
   ls.forEach(r => {
     if (r.email !== email || r.type !== type) return;
+    if (leaveYearOf(r.start) !== yr) return;
     if (excludeId != null && sameRecordId(r.id, excludeId)) return;
     const st = String(r.status || '');
     if (st === 'approved') { approved += effectiveLeaveDays(r); approvedCount++; }
@@ -1212,10 +1218,10 @@ function leaveQuotaOf(email, type) {
 }
 
 // ยอดคงเหลือหลังหักใบอนุมัติ + รออนุมัติ (null = ไม่มีโควต้า)
-function leaveRemaining(email, type, excludeId) {
+function leaveRemaining(email, type, excludeId, year) {
   const q = leaveQuotaOf(email, type);
   if (q === null || q === undefined) return null;
-  return q - leaveUsage(email, type, excludeId).total;
+  return q - leaveUsage(email, type, excludeId, null, year).total;
 }
 
 function calcEndDateByDays(startStr, numDays) {
@@ -1436,6 +1442,7 @@ function onLeaveDaysChange() {
 }
 
 function onLeaveChange() {
+  try { refreshLeaveTypeOptions(); } catch (e) { /* form not ready */ }
   try {
     const type = document.getElementById('leave-type').value;
     const start = document.getElementById('leave-start').value;
@@ -1620,8 +1627,8 @@ function submitLeave() {
     const _ePrevLeave = type === 'sick' ? getLeaves().some(rx => !sameRecordId(rx.id, _editingLeaveId) && rx.email === r.email && rx.status !== 'rejected' && rx.start <= _ePrevDay && rx.end >= _ePrevDay) : false;
     if ((type === 'sick' && (diff >= 2 || _ePrevLeave)) && !link) { toast('⚠️ กรุณาแนบลิงก์ใบรับรองแพทย์'); return; }
     if (cu.role !== 'pm') {
-      const _eRem = leaveRemaining(r.email, type, _editingLeaveId);
-      if (_eRem !== null && diff > _eRem) { toast('⚠️ ' + LT[type] + 'คงเหลือ ' + Math.max(0, _eRem) + ' วัน (นับใบที่รออนุมัติแล้ว) — ลา ' + diff + ' วันเกินยอดคงเหลือ'); return; }
+      const _eRem = leaveRemaining(r.email, type, _editingLeaveId, leaveYearOf(start));
+      if (_eRem !== null && diff > _eRem) { toast('⚠️ ' + LT[type] + 'ปี ' + (Number(leaveYearOf(start)) + 543) + ' คงเหลือ ' + Math.max(0, _eRem) + ' วัน (นับใบที่รออนุมัติแล้ว) — ลา ' + diff + ' วันเกินยอดคงเหลือ'); return; }
     }
     r.type = type; r.start = start; r.end = end; r.period = period; r.reason = reason;
     r.days = diff; r.isHalf = isHalf; r.hasDoc = !!link; r.docName = link || null;
@@ -1653,8 +1660,8 @@ function submitLeave() {
   const needDocAdd = (type === 'sick' && (diff >= 2 || _aPrevLeave));
   if (needDocAdd && !link) { toast('⚠️ กรุณาแนบลิงก์ใบรับรองแพทย์' + (_aPrevLeave ? ' (ต่อเนื่องจากการลาวันก่อนหน้า)' : '')); return; }
   if (cu.role !== 'pm') {
-    const _aRem = leaveRemaining(targetEmail, type, null);
-    if (_aRem !== null && diff > _aRem) { toast('⚠️ ' + (forMemberEmail ? targetNickname + ' ' : '') + LT[type] + 'คงเหลือ ' + Math.max(0, _aRem) + ' วัน (นับใบที่รออนุมัติแล้ว) — ลา ' + diff + ' วันเกินยอดคงเหลือ'); return; }
+    const _aRem = leaveRemaining(targetEmail, type, null, leaveYearOf(start));
+    if (_aRem !== null && diff > _aRem) { toast('⚠️ ' + (forMemberEmail ? targetNickname + ' ' : '') + LT[type] + 'ปี ' + (Number(leaveYearOf(start)) + 543) + ' คงเหลือ ' + Math.max(0, _aRem) + ' วัน (นับใบที่รออนุมัติแล้ว) — ลา ' + diff + ' วันเกินยอดคงเหลือ'); return; }
   }
   const conf = leaveConflict(targetEmail, start, end, isHalf, period, null);
   if (conf) { toast('⚠️ ' + (forMemberEmail ? targetNickname : 'คุณ') + ' มีใบลาที่ทับซ้อนกันอยู่แล้ว (' + LT[conf.type] + ' ' + conf.start + (conf.start !== conf.end ? ' → ' + conf.end : '') + ')'); return; }
@@ -2365,7 +2372,7 @@ function renderBalOverview(members, isPM, selYear) {
       const def = LQ[type], cq = qs[u.email]?.[type] ?? null;
       const used = ls.filter(r => r.email === u.email && r.type === type && r.status === 'approved').reduce((s, r) => s + effectiveLeaveDays(r), 0);
       if (def.q === null && cq === null) { cols[type] = { display: (ls.filter(r => r.email === u.email && r.type === type && r.status === 'approved').length || 0), isCount: true }; }
-      else { const effQ = cq !== null ? cq : def.q; const pend = leaveUsage(u.email, type, null, ls).pending; cols[type] = { rem: Math.max(0, effQ - used - pend), effQ, used }; }
+      else { const effQ = cq !== null ? cq : def.q; const pend = leaveUsage(u.email, type, null, ls, selYear).pending; cols[type] = { rem: Math.max(0, effQ - used - pend), effQ, used }; }
     });
     return { u, cols };
   });
@@ -2658,12 +2665,13 @@ function renderMyBal() {
   const visibleTypes = Object.keys(LQ).filter(t => isMgr || !hiddenForMember.includes(t));
   const rows = visibleTypes.map(type => {
     const def = LQ[type], cq = qs[cu.email]?.[type] ?? null, effQ = cq !== null ? cq : def.q;
-    const used = mine.filter(r => r.type === type && r.status === 'approved').reduce((s, r) => s + effectiveLeaveDays(r), 0);
-    const pend = mine.filter(r => r.type === type && r.status.startsWith('pending')).length;
+    const _u = leaveUsage(cu.email, type, null, mine, yr); // ปีปัจจุบันเท่านั้น
+    const used = _u.approved;
+    const pend = _u.pendingCount;
     const pb = pend ? '<span style="font-size:14px;background:var(--yellow-bg);color:var(--yellow);padding:1px 6px;border-radius:20px;margin-left:4px;">+' + pend + ' รอ</span>' : '';
     if (def.q !== null || cq !== null) {
       const effQ2 = effQ ?? 0;
-      const rem = Math.max(0, effQ2 - used - leaveUsage(cu.email, type).pending), pct = effQ2 > 0 ? Math.min(100, (used / effQ2) * 100) : 0;
+      const rem = Math.max(0, effQ2 - used - _u.pending), pct = effQ2 > 0 ? Math.min(100, (used / effQ2) * 100) : 0;
       const bc = pct >= 90 ? 'bar-danger' : pct >= 60 ? 'bar-warn' : 'bar-ok', rc = rem === 0 ? 'var(--red)' : rem <= 2 ? 'var(--yellow)' : 'var(--green)';
       return '<tr><td>' + LT[type] + (def.n ? ' <span style="font-size:15px;color:var(--text3);">(' + def.n + ')</span>' : '') + '</td><td style="font-family:var(--mono);color:var(--text2);">' + effQ2 + '</td><td style="font-family:var(--mono);color:var(--text2);">' + used.toFixed(1).replace(/\.0$/, '') + pb + '</td><td><span style="font-size:24px;font-weight:500;font-family:var(--mono);color:' + rc + ';">' + rem.toFixed(1).replace(/\.0$/, '') + '</span><span style="font-size:15px;color:var(--text3);"> วัน</span></td><td style="min-width:120px;"><div class="bar-track"><div class="bar-fill ' + bc + '" style="width:' + pct.toFixed(0) + '%"></div></div><div style="font-size:14px;color:var(--text3);margin-top:3px;font-family:var(--mono);">' + pct.toFixed(0) + '%</div></td></tr>';
     } else {

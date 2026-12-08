@@ -95,9 +95,9 @@
   }
   /* ใบรออนุมัติ "จองวัน" ไว้ทันทีที่ยื่น: left = quota − อนุมัติแล้ว − รออนุมัติ (ไม่นับใบที่ถูกปฏิเสธ)
      excludeId = ใบที่กำลังแก้ไข/พิจารณา ไม่นับซ้ำ */
-  function balOf(email, type, excludeId) {
+  function balOf(email, type, excludeId, year) { // year = ปีของโควต้า (ไม่ระบุ = ปีปัจจุบัน)
     var q = quotaOf(email, type);
-    var u = leaveUsage(email, type, excludeId);
+    var u = leaveUsage(email, type, excludeId, null, year);
     var used = u.approved, reserved = u.pending, pending = u.pendingCount;
     if (q === null || q === undefined) return { type: type, quota: null, used: used, reserved: reserved, count: u.approvedCount, pending: pending };
     var raw = q - used - reserved, left = Math.max(0, raw);
@@ -107,8 +107,9 @@
   }
   /* ช่อง "คงเหลือ" ของใบที่ยังรออนุมัติ: ก่อน → หลังอนุมัติ (ใบอื่นแสดงยอดปกติ) */
   function balTextFor(r) {
-    if (!isPending(r)) { var b0 = balOf(r.email, r.type); return { txt: b0.quota !== null ? num(b0.left) + ' / ' + num(b0.quota) + ' วัน' : (b0.count ? b0.count + ' ครั้ง' : '—'), over: false }; }
-    var b = balOf(r.email, r.type, r.id);
+    var yr = leaveYearOf(r.start);
+    if (!isPending(r)) { var b0 = balOf(r.email, r.type, null, yr); return { txt: b0.quota !== null ? num(b0.left) + ' / ' + num(b0.quota) + ' วัน' : (b0.count ? b0.count + ' ครั้ง' : '—'), over: false }; }
+    var b = balOf(r.email, r.type, r.id, yr);
     if (b.quota === null) return { txt: b.count ? b.count + ' ครั้ง' : '—', over: false };
     var after = b.raw - effectiveLeaveDays(r);
     return { txt: num(Math.max(0, b.raw)) + ' → ' + num(after) + ' / ' + num(b.quota) + ' วัน', over: after < 0 };
@@ -157,7 +158,7 @@
     function card(t) {
       var opt = legacyOpt(t); if (!opt || !LQ[t]) return '';
       var hidden = opt.hidden, disabled = opt.disabled || hidden;
-      var b = balOf(tEmail, t, editing ? editingId() : null), sub, subCls = '';
+      var b = balOf(tEmail, t, editing ? editingId() : null, leaveYearOf($('leave-start').value)), sub, subCls = '';
       if (hidden) sub = t === 'accumulated' ? 'ยังไม่มีวันลาสะสม' : 'เฉพาะหัวหน้า/PM';
       else if (b.quota !== null) {
         if (b.left <= 0) { sub = 'ใช้ครบแล้ว'; }
@@ -232,13 +233,14 @@
 
     /* ---- summary */
     var days = start ? (isHalf ? 0.5 : countWorkingDays(start, end)) : 0;
-    var b = type ? balOf(tEmail, type, editing ? editingId() : null) : null;
+    var b = type ? balOf(tEmail, type, editing ? editingId() : null, leaveYearOf(start)) : null;
     var spanLabel = isHalf ? (period === 'morning' ? 'ครึ่งวันเช้า' : 'ครึ่งวันบ่าย') : 'เต็มวัน';
     var dateText = !start ? 'ยังไม่ได้เลือกวัน' : (isHalf || start === end) ? thFull(start) : rangeYear(start, end);
     var afterTxt = '';
     if (b && b.quota !== null && start) {
       var after = b.raw - days;
-      afterTxt = ' · คงเหลือหลังลา <strong' + (after < 0 ? ' class="df-leave-neg"' : '') + '>' + num(after) + ' / ' + num(b.quota) + ' วัน</strong>';
+      var lyr = leaveYearOf(start), yrTxt = lyr !== String(new Date().getFullYear()) ? ' (โควต้าปี ' + (Number(lyr) + 543) + ')' : '';
+      afterTxt = ' · คงเหลือหลังลา' + yrTxt + ' <strong' + (after < 0 ? ' class="df-leave-neg"' : '') + '>' + num(after) + ' / ' + num(b.quota) + ' วัน</strong>';
     }
     var checks = [];
     if (type && start) {
@@ -511,7 +513,7 @@
         var appr = ls.filter(function (r) { return r.email === u.email && r.type === type && r.status === 'approved'; });
         var used = appr.reduce(function (s, r) { return s + effectiveLeaveDays(r); }, 0);
         if (def.q === null && cq === null) cols[type] = { display: appr.length || 0, isCount: true };
-        else { var effQ = cq !== null ? cq : def.q, pend = leaveUsage(u.email, type, null, ls).pending; cols[type] = { rem: Math.max(0, effQ - used - pend), effQ: effQ, used: used }; }
+        else { var effQ = cq !== null ? cq : def.q, pend = leaveUsage(u.email, type, null, ls, selYear).pending; cols[type] = { rem: Math.max(0, effQ - used - pend), effQ: effQ, used: used }; }
       });
       return { u: u, cols: cols };
     });
