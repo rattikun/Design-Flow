@@ -441,3 +441,11 @@ html[data-theme="dark"] .df-leave-day.is-range:not(.is-skip) {
 }
 .df-leave-day.is-range.is-skip { border-color: var(--ds-accent); }
 .df-leave-day.is-sel { box-shadow: 0 4px 12px var(--ds-shadow); }
+
+/* PM ย้ายวันลา (ป๊อปอัป modal-confirm) */
+.df-leave-move { display: flex; flex-direction: column; gap: 12px; font-family: var(--df-font); font-size: 15px; }
+.df-leave-move label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ds-muted); }
+.df-leave-move input, .df-leave-move select { width: 100%; box-sizing: border-box; font: 400 16px var(--df-font); padding: 10px 14px; min-height: 44px; border-radius: 12px; border: 1px solid var(--ds-line-strong); background: var(--ds-surface2); color: var(--ds-text); }
+.df-leave-move .df-muted { font-size: 13px; color: var(--ds-muted); margin: 0; line-height: 1.6; }
+.df-leave-move-info { font-size: 14px; font-weight: 600; padding: 10px 14px; border-radius: 12px; background: var(--ds-leave-bg); color: var(--ds-leave-fg); }
+.df-leave-move-info.no { background: var(--ds-hol-bg); color: var(--ds-hol-fg); }

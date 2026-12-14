@@ -401,7 +401,8 @@ function mapLeaveFromAPI(l) {
     rejectReason: l.rejectReason || l.reject_reason || '',
     rejectedBy: l.rejectedBy || l.rejected_by || '',
     docRejectReason: l.docRejectReason || '',
-    pendingDocReview: !!l.pendingDocReview
+    pendingDocReview: !!l.pendingDocReview,
+    moveHistory: Array.isArray(l.moveHistory) ? l.moveHistory : (l.moveHistory && typeof l.moveHistory === 'object' ? Object.values(l.moveHistory) : [])
   };
 }
 

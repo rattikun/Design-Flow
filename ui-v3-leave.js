@@ -759,6 +759,7 @@
     var hActs = '<button type="button" class="btn btn-ghost" onclick="window.print()">พิมพ์ / PDF</button>';
     if (owner && pend) hActs += '<button type="button" class="btn btn-ghost" onclick="editLeave(' + jsArg(r.id) + ')">แก้ไขใบลา</button>';
     if ((owner || leadOfMember) && pend) hActs += '<button type="button" class="btn btn-ghost df-leave-warnbtn" onclick="cancelLeave(' + jsArg(r.id) + ')">ยกเลิกใบลา</button>';
+    if (cu.role === 'pm' && r.status === 'approved') hActs += '<button type="button" class="btn btn-ghost" onclick="DFLeave.move(' + jsArg(r.id) + ')">ย้ายวันลา</button>';
     if (cu.role === 'pm' && !(owner && pend)) hActs += '<button type="button" class="btn btn-ghost df-leave-warnbtn" onclick="pmDeleteLeave(' + jsArg(r.id) + ')">ลบใบลา (PM)</button>';
 
     /* notices */
@@ -774,6 +775,12 @@
     if (r.addedBy) noteRows += '<div class="df-leave-kv"><span>ยื่นแทนโดย</span><b>' + esc(r.addedBy) + '</b></div>';
     if (r.leadNote) noteRows += '<div class="df-leave-kv"><span>หมายเหตุหัวหน้า</span><b>' + esc(r.leadNote) + '</b></div>';
     if (r.pmNote) noteRows += '<div class="df-leave-kv"><span>หมายเหตุ PM</span><b>' + esc(r.pmNote) + '</b></div>';
+    (Array.isArray(r.moveHistory) ? r.moveHistory : []).forEach(function (m) {
+      var from = m.fromStart === m.fromEnd ? D.thDate(m.fromStart, { year: true }) : rangeYear(m.fromStart, m.fromEnd);
+      var to = m.toStart === m.toEnd ? D.thDate(m.toStart, { year: true }) : rangeYear(m.toStart, m.toEnd);
+      noteRows += '<div class="df-leave-kv"><span>ย้ายวันลา' + (m.at ? ' · ' + D.thDate(String(m.at).slice(0, 10), { year: true }) : '') + '</span><b>' +
+        esc(from) + ' → ' + esc(to) + ' โดย ' + esc(m.by || 'PM') + (m.note ? ' — ' + esc(m.note) : '') + '</b></div>';
+    });
 
     /* documents (a leave stores at most one document link) */
     var canAttach = owner && needsDocMissing(r);
@@ -848,6 +855,53 @@
     open: function (id, from) {
       S.detailId = id; S.detailFrom = from || 'leave-history'; S.detailSeen = false;
       showPage('leave-detail');
+    },
+    /* PM ย้าย/เปลี่ยนวันลาที่อนุมัติแล้ว — แก้ใบเดิม (เลขเดิม) หลังบ้านเก็บประวัติ + แก้ Notion/ชีต + DM สมาชิก */
+    move: function (id) {
+      var r = lv(id); if (!r || cu.role !== 'pm' || r.status !== 'approved') return;
+      var per = r.isHalf ? (r.period || 'morning') : 'full';
+      $('conf-title').textContent = 'ย้ายวันลา ' + (r.refNo || '');
+      $('conf-body').innerHTML =
+        '<div class="df-leave-move">' +
+        '<p class="df-muted">' + esc(nickOf(r)) + ' · ' + esc(D.plainType(r.type)) + ' · เดิม ' + esc(r.start === r.end ? D.thDate(r.start, { year: true }) : rangeYear(r.start, r.end)) + ' (' + esc(dayLabel(r)) + ')</p>' +
+        '<label>ช่วงเวลา<select id="mv-period" onchange="DFLeave.moveCount()">' +
+        [['full', 'เต็มวัน'], ['morning', 'ครึ่งวันเช้า'], ['afternoon', 'ครึ่งวันบ่าย']].map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === per ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
+        '</select></label>' +
+        '<label>วันเริ่ม<input type="date" id="mv-start" value="' + esc(r.start) + '" onchange="DFLeave.moveCount()"></label>' +
+        '<label id="mv-end-wrap">ถึงวันที่<input type="date" id="mv-end" value="' + esc(r.end) + '" onchange="DFLeave.moveCount()"></label>' +
+        '<label>หมายเหตุ (แจ้งสมาชิกด้วย)<input type="text" id="mv-note" maxlength="300" placeholder="เช่น ติดงานด่วน ขอเลื่อน"></label>' +
+        '<div id="mv-info" class="df-leave-move-info"></div>' +
+        '<p class="df-muted">ระบบจะแจ้งสมาชิกทาง Discord และแก้วันที่ใน Notion/ชีตให้อัตโนมัติ</p></div>';
+      var ok = $('conf-ok');
+      ok.textContent = 'บันทึกการย้าย'; ok.className = 'btn btn-primary'; ok.disabled = false;
+      ok.onclick = function () { A.moveSave(r.id); };
+      openModal('modal-confirm');
+      A.moveCount();
+    },
+    moveCount: function () {
+      var per = $('mv-period').value, half = per !== 'full', s = $('mv-start').value, e = half ? s : $('mv-end').value;
+      $('mv-end-wrap').style.display = half ? 'none' : '';
+      var info = $('mv-info'), days = half ? 0.5 : (s && e && s <= e ? countWorkingDays(s, e) : 0);
+      info.className = 'df-leave-move-info' + (days > 0 ? '' : ' no');
+      info.textContent = days > 0 ? 'ใหม่: ' + num(days) + ' วันทำการ' : 'เลือกวันที่ให้ถูกต้อง (ต้องมีวันทำการอย่างน้อย 1 วัน)';
+      return { period: per, start: s, end: e, days: days };
+    },
+    moveSave: function (id) {
+      var r = lv(id); if (!r) return;
+      var v = A.moveCount(); if (!(v.days > 0)) return;
+      var ok = $('conf-ok'); ok.disabled = true; ok.textContent = 'กำลังบันทึก…';
+      api('moveLeave', { id: r.id, _fbKey: r._fbKey, start: v.start, end: v.end, period: v.period, days: v.days, note: ($('mv-note').value || '').trim() }).then(function (res) {
+        ok.disabled = false; ok.textContent = 'บันทึกการย้าย';
+        if (!res || !res.ok) { var info = $('mv-info'); info.className = 'df-leave-move-info no'; info.textContent = '⚠️ ' + ((res && res.error) || 'บันทึกไม่สำเร็จ'); return; }
+        var ls = getLeaves(), idx = ls.findIndex(function (x) { return sameRecordId(x.id, r.id); });
+        if (idx >= 0 && res.record) { var nr = mapLeaveFromAPI(res.record); if (ls[idx]._fbKey) nr._fbKey = ls[idx]._fbKey; ls[idx] = nr; res.record = nr; saveLeaves(ls); _markLeaveModified(res.record); }
+        closeModal('modal-confirm');
+        notifyUser(r.email, '📅 PM ย้ายวันลาของคุณ', (r.refNo || '') + ' → ' + v.start + (v.end !== v.start ? ' ถึง ' + v.end : ''), 'leave-history');
+        var fu = res.followUp || {};
+        toast(fu.ok === false ? '✅ ย้ายวันลาแล้ว (แจ้งเตือน/Notion บางส่วนไม่สำเร็จ: ' + (fu.failed || []).join(', ') + ')' : '✅ ย้ายวันลาแล้ว' + (fu.dm ? ' · แจ้งสมาชิกทาง Discord แล้ว' : ''));
+        if (typeof updateDashboard === 'function') updateDashboard();
+        D.renderPage('leave-detail');
+      });
     },
     /* L1 */
     pickType: function (t) {
